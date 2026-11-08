@@ -3,6 +3,7 @@ package com.example.layers.gui;
 import com.example.layers.LayersAddon;
 import com.example.layers.layers.Layer;
 import com.example.layers.layers.Layers;
+import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.utils.Cell;
 import meteordevelopment.meteorclient.gui.widgets.WWidget;
@@ -13,6 +14,7 @@ import meteordevelopment.meteorclient.gui.widgets.containers.WTable;
 import meteordevelopment.meteorclient.gui.widgets.containers.WVerticalList;
 import meteordevelopment.meteorclient.gui.widgets.containers.WWindow;
 import meteordevelopment.meteorclient.gui.widgets.WLabel;
+import meteordevelopment.meteorclient.gui.widgets.input.WTextBox;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WCheckbox;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WConfirmedMinus;
@@ -24,7 +26,9 @@ import meteordevelopment.meteorclient.systems.modules.Modules;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 在模块列表界面右上角挂载“层”窗口：上一层 / 下一层 / 添加层按钮，
@@ -39,6 +43,8 @@ public final class LayerGui {
     private static WWindow window;
     private static WVerticalList list;
     private static WLabel label;
+    private static WTextBox nameBox;
+    private static Layer nameBoxLayer;
 
     /** 是否展开设置列表中的全部分类（自动化测试用，也可供外部调用）。 */
     private static boolean expandSections;
@@ -118,6 +124,7 @@ public final class LayerGui {
         sb.append(", window=").append(window != null);
         sb.append(", list=").append(list != null);
         sb.append(", label=").append(label == null ? "null" : "\"" + label.get() + "\"");
+        sb.append(", nameBox=").append(nameBox == null ? "null" : "\"" + nameBox.get() + "\"");
 
         if (ws != null) {
             int categories = 0;
@@ -160,33 +167,85 @@ public final class LayerGui {
         WHorizontalList buttons = window.add(theme.horizontalList()).pad(4).widget();
 
         WButton previous = buttons.add(theme.button("<")).widget();
-        previous.action = () -> Layers.get().previous();
+        previous.action = () -> {
+            commitNameAndUnfocus();
+            Layers.get().previous();
+        };
 
         label = buttons.add(theme.label("")).pad(8).widget();
+
+        // 直接在这里改名：回车或点到别处时生效，重名/空白会回退
+        nameBox = buttons.add(theme.textBox("")).minWidth(120).widget();
+        nameBox.tooltip = "Layer name (Enter to apply)";
+        nameBox.action = LayerGui::commitName;
+        nameBox.actionOnUnfocused = LayerGui::commitName;
         refreshLabel();
 
         WButton next = buttons.add(theme.button(">")).widget();
-        next.action = () -> Layers.get().next();
+        next.action = () -> {
+            commitNameAndUnfocus();
+            Layers.get().next();
+        };
 
         WButton add = buttons.add(theme.button("+")).widget();
-        // meteor 的 GUI 自带字体不含 CJK 字形，界面文案用 ASCII；层名可随时用 .layer rename 改
-        add.action = () -> Layers.get().add("Layer");
+        // meteor 的 GUI 自带字体不含 CJK 字形，界面文案用 ASCII；层名可在上方文本框或 .layer rename 里改
+        add.action = () -> {
+            commitNameAndUnfocus();
+            Layers.get().add("Layer");
+        };
 
         // 删除当前层（两段式按钮：第一次点击进入确认状态）
         WConfirmedMinus minus = buttons.add(theme.confirmedMinus()).widget();
         // Layers.remove 自带“最后一层不可删”的保护
-        minus.action = () -> Layers.get().remove(Layers.get().getActive().name);
+        minus.action = () -> {
+            commitNameAndUnfocus();
+            Layers.get().remove(Layers.get().getActive().name);
+        };
 
         list = window.add(theme.verticalList()).expandX().widget();
         refreshList();
     }
 
     private static void refreshLabel() {
-        if (label == null) return;
+        Layers layers = Layers.get();
+        Layer active = layers.getActive();
+
+        if (label != null) {
+            label.set((layers.activeIndex + 1) + "/" + layers.layers.size());
+        }
+
+        // 正在编辑同一层时不要覆盖用户输入；切换层后仍要同步成新层名
+        if (nameBox != null && (!nameBox.isFocused() || nameBoxLayer != active)) {
+            nameBox.set(active.name);
+            nameBoxLayer = active;
+        }
+    }
+
+    /**
+     * 把文本框里的内容应用为当前层名：空白或重名时回退到原名。
+     */
+    private static void commitName() {
+        if (nameBox == null) return;
 
         Layers layers = Layers.get();
         Layer active = layers.getActive();
-        label.set((layers.activeIndex + 1) + "/" + layers.layers.size() + " " + active.name);
+        String name = nameBox.get().trim();
+
+        if (name.isEmpty() || name.equals(active.name) || !layers.rename(active, name)) {
+            nameBox.set(active.name);
+            nameBoxLayer = active;
+            return;
+        }
+
+        nameBox.set(name);
+        nameBoxLayer = active;
+    }
+
+    private static void commitNameAndUnfocus() {
+        if (nameBox == null) return;
+
+        commitName();
+        nameBox.setFocused(false);
     }
 
     public static void setSectionsExpanded(boolean expanded) {
@@ -212,7 +271,8 @@ public final class LayerGui {
                 allSwitch.checked = isCategoryFullyVisible(category, active);
             };
 
-            WSection section = list.add(new LayerSection(category.name, expandSections, headerControls)).expandX().widget();
+            String tooltip = categoryTooltip(category);
+            WSection section = list.add(new LayerSection(category.name, expandSections, headerControls, tooltip)).expandX().widget();
             section.spacing = 0;
 
             // 表格布局：显示勾选框 / 模块名 两列对齐
@@ -237,6 +297,25 @@ public final class LayerGui {
                 checkbox.tooltip = "Show module in this layer";
             }
         }
+    }
+
+    /**
+     * 分类标题的悬浮提示：列出该分类下模块所属的 addon（通常只有一个）。
+     */
+    private static String categoryTooltip(Category category) {
+        Set<String> addons = new LinkedHashSet<>();
+
+        for (Module module : Modules.get().getGroup(category)) {
+            MeteorAddon addon = module.addon;
+            if (addon == null) continue;
+
+            String name = addon.name;
+            if (name == null || name.isBlank()) name = addon.getClass().getSimpleName();
+            if (name != null && !name.isBlank()) addons.add(name);
+        }
+
+        if (addons.isEmpty()) return null;
+        return "Mod: " + String.join(", ", addons);
     }
 
     private static boolean isCategoryFullyVisible(Category category, Layer active) {
@@ -333,6 +412,9 @@ public final class LayerGui {
         w.id = category.name;
         w.padding = 0;
         w.spacing = 0;
+
+        String tooltip = categoryTooltip(category);
+        if (tooltip != null) w.beforeHeaderInit = header -> header.tooltip = tooltip;
 
         c.add(w);
         ws.add(w);
