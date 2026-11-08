@@ -64,7 +64,7 @@ public class LayerCommand extends Command {
         builder.then(literal("rename").then(argument("name", StringArgumentType.greedyString()).executes(context -> {
             String name = StringArgumentType.getString(context, "name");
             if (Layers.get().rename(Layers.get().getActive(), name)) info("已重命名为: %s", name);
-            else error("重命名失败: 名称 \"%s\" 已被使用", name);
+            else error("重命名失败: 名称 \"%s\" 为空或已被使用", name);
             return SINGLE_SUCCESS;
         })));
 

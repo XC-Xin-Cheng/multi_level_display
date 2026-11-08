@@ -101,10 +101,15 @@ public class Layers {
     }
 
     public boolean rename(Layer layer, String name) {
-        Layer existing = byName(name);
+        if (layer == null || name == null) return false;
+
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) return false;
+
+        Layer existing = byName(trimmed);
         if (existing != null && existing != layer) return false;
 
-        layer.name = name;
+        layer.name = trimmed;
         changed();
         return true;
     }
